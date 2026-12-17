@@ -8,6 +8,7 @@ The relevant price terms are:
 * `electricity_cost`
 * `distribution_cost_total`
 * `merchandising_surplus_comp_total`
+* `merchandising_surplus_reg_total`
 * `cost_of_service_rebate`
 * `net_production_cost`
 * `cost_of_service_past_costs`
@@ -36,7 +37,11 @@ function setup_retail_price!(config, data)
     add_price_term!(data, :avg_elec_rate, :bus, :distribution_cost_total, +)
 
     # merchandising suplus is from selling electricity for higher price at one end of line than another
+    # In competitive regions it is rebated to users directly. In cost-of-service regions it is the regulated utility's
+    # congestion revenue, which lowers its revenue requirement, so it is returned to users through rates. Either way
+    # users get all of it, the two shares are kept as separate terms so each is visible.
     add_price_term!(data, :avg_elec_rate, :bus, :merchandising_surplus_comp_total, -)
+    add_price_term!(data, :avg_elec_rate, :bus, :merchandising_surplus_reg_total, -)
 
     # if the difference between revenue and total costs is positive, customers in COS regions get a rebate
     # total cost includes production costs, net policy costs, gs_rebate, and the net of past investment costs and subsidies

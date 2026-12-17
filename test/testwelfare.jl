@@ -27,6 +27,14 @@
 
         @test compute_result(data, :bus, :electricity_cost) - compute_result(data, :bus, :merchandising_surplus_total) ≈ compute_result(data, :gen, :electricity_revenue)
         @test abs(compute_welfare(data, :electricity_payments)) < 1e-6
+
+        # The retail price returns all of the merchandising surplus to users, as welfare does: the competitive and
+        # regulated (cost-of-service) shares add up to the total
+        ms_comp = compute_result(data, :bus, :merchandising_surplus_comp_total)
+        ms_reg = compute_result(data, :bus, :merchandising_surplus_reg_total)
+        @test abs(ms_reg) > 1 # the test buses mix competitive and regulated regions
+        @test ms_comp + ms_reg ≈ compute_result(data, :bus, :merchandising_surplus_total)
+        @test compute_result(data, :bus, :merchandising_surplus_reg_total, :reg_factor=>0) ≈ 0 atol=1e-6
     end
 
     @testset "Line loss type pflow" begin
