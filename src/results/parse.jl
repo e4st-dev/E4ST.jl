@@ -448,6 +448,22 @@ function parse_lmp_results!(config, data)
         ms_branch[branch_idx, :, :] = ms_per_bus .* 2
     end
 
+    # For line_loss_type = "pflow", bus only receives (1 - line_loss_rate) of the power flow, so need to adjust 
+    # merchandising surplus by value of lost power which gens were already paid for. Take cost of losses out at
+    # each importing bus. pflow_in_bus is net between branches and dc_lines so only one adjustment needed. 
+    # (With "plserv", flows are lossless and the losses are in the users' lmp_elserv, so no correction is needed.)
+    if config[:line_loss_type] == "pflow"
+        line_loss_rate = config[:line_loss_rate]::Float64
+        pflow_in_bus = haskey(res_raw, :pflow_in_bus) ? res_raw[:pflow_in_bus]::Array{Float64, 3} :
+            max.(.-(res_raw[:pflow_bus]::Array{Float64, 3}), 0.0)
+        reg_factor = bus.reg_factor
+        for bus_idx in axes(ms_all, 1)
+            loss_cost = view(lmp_elserv, bus_idx, :, :) .* view(pflow_in_bus, bus_idx, :, :) .* hour_weights_mat .* line_loss_rate
+            ms_all[bus_idx, :, :] .-= loss_cost
+            ms[bus_idx, :, :] .-= loss_cost .* (1 - reg_factor[bus_idx])
+        end
+    end
+
     add_table_col!(data, :bus, :merchandising_surplus, ms_all, Dollars, "Merchandising surplus, in dollars, from selling electricity for a higher price at one end of a line than another, calculated for every node.")
     add_table_col!(data, :bus, :merchandising_surplus_comp, ms, Dollars, "Merchandising surplus, in dollars, from selling electricity for a higher price at one end of a line than another, calculated for nodes in competitive regions only.")
     add_table_col!(data, :branch, :merchandising_surplus, ms_branch, Dollars, "Merchandising surplus, in dollars, from selling electricity for a higher price at one end of a line than another.")
