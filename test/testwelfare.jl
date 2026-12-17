@@ -105,6 +105,49 @@
         @test abs(compute_welfare(data, :electricity_payments)) < 1e-6
     end
 
+    @testset "With Load-Side Storage" begin
+        config_file = joinpath(@__DIR__, "config", "config_3bus.yml")
+        storage_config_file = joinpath(@__DIR__, "config", "config_stor.yml")
+        config = read_config(config_file, storage_config_file, log_model_summary=true)
+        delete!(config, :build_gen_file)
+        delete!(config[:mods], :example_emiscap)
+        delete!(config[:mods], :example_summer_emiscap)
+
+        data = read_data(config)
+        storage = get_table(data, :storage)
+        storage.side .= "load"
+        model = setup_model(config, data)
+
+        optimize!(model)
+
+        @test check(config, data, model)
+
+        parse_results!(config, data, model)
+        process_results!(config, data)
+
+        @test compute_result(data, :storage, :eloss_total) > 0.0
+        @test compute_result(data, :storage, :electricity_revenue) > 0.0
+
+        # Storage charging and discharging are not load served: the generation that reaches load, less what storage
+        # loses, is served load
+        line_loss_rate = config[:line_loss_rate]
+        @test compute_result(data, :bus, :elcurt_total) < 1e-6
+        @test compute_result(data, :bus, :elserv_total) ≈ (1 - line_loss_rate) * compute_result(data, :gen, :egen_total) -
+            compute_result(data, :storage, :eloss_total)
+        @test compute_result(data, :bus, :distribution_cost_total) ≈ 60 * compute_result(data, :bus, :elserv_total)
+
+        # Storage's electricity is paid for once, by storage, not again in the bus electricity cost
+        @test (
+            compute_result(data, :bus, :electricity_cost) +
+            compute_result(data, :storage, :electricity_cost) +
+            -compute_result(data, :bus, :merchandising_surplus_total)
+        ) ≈ (
+            compute_result(data, :gen, :electricity_revenue) +
+            compute_result(data, :storage, :electricity_revenue)
+        )
+        @test abs(compute_welfare(data, :electricity_payments)) < 1e-6
+    end
+
     @testset "With Generation Standards" begin
         config_file = joinpath(@__DIR__, "config", "config_3bus.yml")
         # storage_config_file = joinpath(@__DIR__, "config", "config_stor.yml")

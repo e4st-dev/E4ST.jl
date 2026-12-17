@@ -124,6 +124,8 @@ Each storage device can either be on the "gen" side or the "load" side, as speci
 * "load" side:
     * `pcharge_stor` gets added to `plserv_bus`
     * `pdischarge_stor` gets subtracted from `plserv_bus`
+    * In the results, the bus `plserv` column leaves pcharge/pdischarge out, since load side storage pays for its own charging
+      (`electricity_cost`) and is paid for discharging (`electricity_revenue`).
 """
 mutable struct Storage <: Modification
     name::Symbol
@@ -554,6 +556,9 @@ Modify battery results.  Add columns to the `storage` table for:
 * `pcap_inv_sim` - power discharge capacity invested in the sim
 * `ecap_inv_sim` - 8760 * pcap_inv_sim
 
+For load-side storage, also replaces the bus `plserv` column with one that leaves out load-side charging and
+discharging, so the bus results don't count storage's electricity a second time.
+
 Also saves the updated storage table via [`save_updated_storage_table`](@ref).
 """
 function modify_results!(mod::Storage, config, data)
@@ -578,6 +583,19 @@ function modify_results!(mod::Storage, config, data)
         bus_idx = bus_idxs[i]
         side = sides[i]
         side == "load" ? lmp_bus_postloss[bus_idx] : lmp_bus_preloss[bus_idx]
+    end
+
+    # Load-side charging and discharging are in the model's plserv_bus (the power balance), but load-side storage buys and sells
+    # that electricity itself (storage electricity_cost and electricity_revenue below). Take it out of the bus plserv
+    # so it isn't also counted as load served in bus electricity_cost, elserv_total and distribution_cost_total.
+    if any(==("load"), sides)
+        plserv_bus = copy(get_raw_result(data, :plserv_bus)::Array{Float64, 3})
+        for i in 1:nrow(storage)
+            sides[i] == "load" || continue
+            plserv_bus[bus_idxs[i], :, :] .-= view(pcharge_stor, i, :, :) .- view(pdischarge_stor, i, :, :)
+        end
+        add_table_col!(data, :bus, :plserv, plserv_bus, MWServed,
+            "Average power served at this bus, not including load-side storage charging and discharging"; warn_overwrite = false)
     end
 
     add_table_col!(data, :storage, :pcap, pcap_stor, MWCapacity, "Power Discharge capacity of the storage device")
