@@ -29,6 +29,35 @@
         @test abs(compute_welfare(data, :electricity_payments)) < 1e-6
     end
 
+    @testset "Line loss type pflow" begin
+        config_file = joinpath(@__DIR__, "config", "config_3bus.yml")
+        config = read_config(config_file, log_model_summary=true, line_loss_type="pflow")
+        delete!(config, :build_gen_file) # to maximize power flow across a line so there is merchandising surplus
+
+        data = read_data(config)
+        model = setup_model(config, data)
+
+        optimize!(model)
+
+        @test check(config, data, model)
+
+        parse_results!(config, data, model)
+        process_results!(config, data)
+
+        @test sum(abs, get_raw_result(data, :pflow_dc)) > 0.1
+
+        # Losses are only on power flowing into a bus
+        line_loss_rate = config[:line_loss_rate]
+        @test compute_result(data, :bus, :elcurt_total) < 1e-6
+        @test compute_result(data, :bus, :elserv_total) ≈ compute_result(data, :gen, :egen_total) - line_loss_rate * compute_result(data, :bus, :eflow_in_total)
+
+        @test compute_result(data, :bus, :merchandising_surplus_total) > 10 # Not truly a requirement, except that we want to design our test case so that this is true.
+
+        # Merchandising surplus must not refund the cost of the power lost on the lines
+        @test compute_result(data, :bus, :electricity_cost) - compute_result(data, :bus, :merchandising_surplus_total) ≈ compute_result(data, :gen, :electricity_revenue)
+        @test abs(compute_welfare(data, :electricity_payments)) < 1e-6
+    end
+
     @testset "With Storage" begin
         config_file = joinpath(@__DIR__, "config", "config_3bus.yml")
         storage_config_file = joinpath(@__DIR__, "config", "config_stor.yml")
